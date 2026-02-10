@@ -1,251 +1,255 @@
 import streamlit as st
 import pandas as pd
 import numpy as np
-import sqlite3
-from datetime import time as dt_time
-import time  # For the live simulation delay
+import datetime
+import plotly.express as px
+# ==========================================
+# 1. SYSTEM CONFIGURATION & CAEF LAYER
+# ==========================================
+st.set_page_config(page_title="ADSP - Context-Aware Governance", layout="wide", page_icon="🛡️")
 
-# --- PART 1: BACKEND DATABASE SETUP (SQLite) ---
-# This runs once to create your 'Context-Aware' schema
-def init_db():
-    conn = sqlite3.connect('caef_sports.db')
-    c = conn.cursor()
+# --- CAEF ENFORCEMENT LAYER: INITIALIZATION ---
+# Context -> Consent -> Governance Decision
+if 'db_consent' not in st.session_state:
+    st.session_state['db_consent'] = {
+        'share_technical': True,    
+        'share_medical': True,      
+        'share_commercial': False,  
+        'quiet_hours_start': 20,    # 8 PM
+        'quiet_hours_end': 8,       # 8 AM
+        'is_youth': False           # Default is Pro
+    }
+
+if 'audit_log' not in st.session_state:
+    st.session_state['audit_log'] = []
+
+# ==========================================
+# 2. LOGGING & SIMULATION ENGINE
+# ==========================================
+
+def log_action(user, action, details):
+    """Logs user actions to the Immutable Ledger (Symmetry: Athletes are logged too)."""
+    timestamp = datetime.datetime.now().strftime("%Y-%m-%d %H:%M:%S")
+    entry = {
+        "Time": timestamp,
+        "User": user,
+        "Action": action,
+        "Status": "LOGGED",
+        "Details": details
+    }
+    st.session_state['audit_log'].append(entry)
+
+def generate_mock_data(is_youth=False):
+    """Simulates sensor data. Youth data is anonymized/limited in resolution."""
+    # CAEF Principle: Data Minimization for Youth
+    hr_range = (100, 160) if is_youth else (60, 180)
+    return pd.DataFrame({
+        'Time': [f"{i}:00" for i in range(10, 21)],
+        'Heart Rate (bpm)': np.random.randint(hr_range[0], hr_range[1], 11),
+        'Speed (km/h)': np.random.randint(5, 25, 11),
+        'Stress Level': np.random.randint(1, 8, 11)
+    })
+
+# ---------------------------------------------------------
+# CAEF Core Enforcement Function:
+# Applies vulnerability, time, and role-based ethical constraints
+# ---------------------------------------------------------
+def check_context_rules(current_hour, user_role):
+    """
+    Returns (True, Message) if access is allowed, (False, Reason) if blocked.
+    """
+    start = st.session_state['db_consent']['quiet_hours_start']
+    end = st.session_state['db_consent']['quiet_hours_end']
     
-    # Table 1: Athletes (Stores Age Context)
-    c.execute('''CREATE TABLE IF NOT EXISTS athletes 
-                 (id INTEGER PRIMARY KEY, name TEXT, age INTEGER, type TEXT)''')
-    
-    # Table 2: Consent Permissions (Dynamic Consent)
-    c.execute('''CREATE TABLE IF NOT EXISTS consent 
-                 (athlete_id INTEGER, performance_data BOOLEAN, commercial_data BOOLEAN)''')
-    
-    conn.commit()
-    return conn
+    # 1. YOUTH PROTECTION RULE (Vulnerability Check)
+    if "Youth" in user_role:
+        # Youth have stricter disconnect rules (e.g., forced stop at 8 PM)
+        if current_hour >= 20 or current_hour < 7:
+             return False, "🛡️ YOUTH PROTECTION ACTIVE: Mandatory Sleep Hours"
 
-conn = init_db()
-
-# --- PART 2: THE USER INTERFACE (SIDEBAR) ---
-st.set_page_config(page_title="CAEF Governance Portal", layout="wide")
-
-st.sidebar.image("https://img.icons8.com/ios-filled/100/4a90e2/artificial-intelligence.png", width=50)
-st.sidebar.title("CAEF Governance")
-st.sidebar.markdown("**Context-Aware Ethical Framework**")
-
-# Simulating a Login
-st.sidebar.header("User Context")
-user_role = st.sidebar.selectbox("Select User Profile:", 
-                                 ["Youth Athlete (U17)", "Professional Athlete", "Team Scout / Data Auditor"])
-
-# Define Context Variables based on login
-if user_role == "Youth Athlete (U17)":
-    is_minor = True
-    context_color = "orange"
-else:
-    is_minor = False
-    context_color = "green"
-
-# --- PART 3: MAIN APP LOGIC ---
-
-# Create Tabs for the different Thesis Components
-tab1, tab2, tab3 = st.tabs(["🛡️ Governance Portal", "🔌 Right to Disconnect", "⚖️ Bias Audit Simulation"])
-
-# === TAB 1: GOVERNANCE PORTAL (Dynamic Consent) ===
-with tab1:
-    st.header(f"Data Privacy Dashboard ({user_role})")
-    st.info("This module demonstrates the 'Dynamic Consent' pillar of the CAEF.")
-
-    col1, col2 = st.columns(2)
-    
-    with col1:
-        st.subheader("Essential Monitoring")
-        st.success("✅ Health & Safety Sensors (Mandatory)")
-        st.caption("Heart rate variability and concussion sensors are active for your safety.")
-
-    with col2:
-        st.subheader("Data Permissions")
+    # 2. GENERAL RIGHT TO DISCONNECT (Context Check)
+    if current_hour >= start or current_hour < end:
+        return False, "😴 RIGHT TO DISCONNECT ACTIVE (Quiet Hours)"
         
-        # TOGGLE 1: Performance Data
-        st.toggle("Share Tactical Data with Coaches", value=True, 
-                  help="Allows coaching staff to view your positioning and sprint speeds.")
-        
-        # TOGGLE 2: Commercial Data (CONTEXT AWARE LOGIC)
-        if is_minor:
-            st.warning("🔒 Commercial Sharing Disabled")
-            st.caption("⚠️ **CAEF Protocol:** Data monetization is strictly prohibited for athletes under 18.")
-            st.toggle("Share with Betting Partners", value=False, disabled=True)
-        else:
-            commercial = st.toggle("Share with Betting/Media Partners", value=False)
-            if commercial:
-                st.write("Generating revenue share smart contract...")
+    return True, "✅ Active Training Context"
 
-# === TAB 2: RIGHT TO DISCONNECT (Mental Health) ===
-with tab2:
-    st.header("Psychological Safety Scheduler")
-    st.markdown("Use this tool to enforce your **Right to Disconnect** from biometric surveillance.")
+# ==========================================
+# 3. SIDEBAR CONTROLS
+# ==========================================
+with st.sidebar:
+    st.header("🔐 ADSP Secure Login")
     
-    col_a, col_b = st.columns([1, 2])
+    # GENERIC ROLES (No Names)
+    role = st.selectbox("Select Role", [
+        "Professional Athlete", 
+        "Youth Athlete", 
+        "Head Coach", 
+        "Commercial Partner", 
+        "Compliance Officer"
+    ])
     
-    with col_a:
-        st.subheader("Set Monitoring Hours")
-        start_time = st.slider("Start Monitoring:", value=dt_time(9, 0))
-        end_time = st.slider("End Monitoring:", value=dt_time(17, 0))
-        
-    with col_b:
-        st.subheader("Current Status")
-        # Simple logic to check if "now" is within hours (simulated)
-        st.metric(label="System Status", value="ACTIVE", delta="Recording Data")
-        st.markdown(f"**Policy:** Sensors will automatically deactivate at **{end_time.strftime('%H:%M')}**.")
-        
-        if st.button("🚨 Emergency Override"):
-            st.error("Override logged in Audit Trail for review.")
+    # Update Youth Flag in Session State based on selection
+    st.session_state['db_consent']['is_youth'] = True if "Youth" in role else False
 
-# === TAB 3: BIAS AUDIT SIMULATION (The Code Artifact) ===
-with tab3:
-    st.header("Algorithmic Fairness Audit")
-    st.markdown("This simulation tests the **'Mandatory Bias Audit'** required by CAEF before player selection.")
+    st.markdown("---")
+    st.subheader("🌍 Context Simulator")
+    st.info("Simulate environment to test CAEF enforcement.")
+    simulated_hour = st.slider("Time of Day (24h)", 0, 23, 14)
+    simulated_location = st.radio("Location", ["Training Ground", "Home", "School/Public"])
 
-    # 1. Generate Fake Scouting Data
-    if st.button("RUN SCOUTING ALGORITHM"):
-        # Creating dummy data
-        data = {
-            'Player': [f'Player {i}' for i in range(1, 11)],
-            'Sprint_Speed': np.random.uniform(25, 35, 10),
-            'Tactical_IQ': np.random.uniform(60, 99, 10),
-            'Origin': ['Local', 'Intl', 'Local', 'Intl', 'Local', 'Intl', 'Local', 'Intl', 'Local', 'Intl']
-        }
-        df = pd.DataFrame(data)
-        
-        # 2. The "Black Box" Selection (Biased)
-        # It only cares about Speed, ignoring IQ (which international players might excel at)
-        df['AI_Score'] = df['Sprint_Speed'] * 3 
-        df['Selected_Status'] = np.where(df['AI_Score'] > 95, '✅ Selected', '❌ Rejected')
+# ==========================================
+# 4. MAIN INTERFACE
+# ==========================================
+st.title("🛡️ Context-Aware Ethical Framework (CAEF) Platform")
+st.markdown(f"**User:** {role} | **Context:** {simulated_hour}:00 at {simulated_location}")
+st.divider()
 
-        # 3. The CAEF Correction (Human-in-the-Loop)
-        # If rejected but High IQ -> Flag for Review
-        def apply_caef(row):
-            if row['Selected_Status'] == '❌ Rejected' and row['Tactical_IQ'] > 85:
-                return '⚠️ FLAG FOR REVIEW'
-            return row['Selected_Status']
-
-        df['CAEF_Audit'] = df.apply(apply_caef, axis=1)
-
-        # Display Results
-        st.subheader("Simulation Results")
-        st.dataframe(df.style.applymap(lambda v: 'color: red;' if 'Rejected' in str(v) else ('color: orange;' if 'FLAG' in str(v) else None)))
-
-        st.success(f"Audit Complete: The CAEF framework caught {len(df[df['CAEF_Audit'] == '⚠️ FLAG FOR REVIEW'])} unfair rejections based on Tactical IQ.")
-
-# Footer
-st.sidebar.markdown("---")
-st.sidebar.caption("Bachelor Thesis Prototype | GUC 2026")
-# === TAB 2: LIVE BIOMETRIC SIMULATOR (Visual Flex) ===
-with tab2:
-    st.header("🫀 Live Biometric Stream")
-    st.markdown("This module simulates a real-time data feed from a wearable device. Use the **Right to Disconnect** to cut the feed.")
+# ------------------------------------------
+# MODULE A: ATHLETE PORTAL (Pro vs Youth)
+# ------------------------------------------
+if "Athlete" in role:
+    is_youth = "Youth" in role
+    st.subheader(f"👤 {role} Command Center")
     
-    col_ctrl, col_viz = st.columns([1, 3])
+    if is_youth:
+        st.warning("⚠️ YOUTH ACCOUNT DETECTED: Protective Governance Active. Some settings are locked for your safety.")
+
+    tab1, tab2 = st.tabs(["🎛️ Consent Manager", "📊 My Data"])
     
-    with col_ctrl:
-        st.subheader("Device Control")
-        monitoring_active = st.toggle("📡 Master Switch", value=True)
-        heart_rate_placeholder = st.empty()
-        status_placeholder = st.empty()
-        
-        # Simulated "Right to Disconnect" Logic
-        auto_disconnect = st.checkbox("Enable Auto-Disconnect at 4:00 PM", value=True)
-        
-    with col_viz:
-        st.subheader("Real-Time Sensor Data")
-        chart_placeholder = st.empty()
-    
-    # SIMULATION LOOP (The "Live" Part)
-    if monitoring_active:
-        # Initialize data buffer
-        if 'bio_data' not in st.session_state:
-            st.session_state.bio_data = [70] * 50
+    with tab1:
+        col1, col2 = st.columns(2)
+        with col1:
+            st.markdown("### 1. Dynamic Consent Settings")
             
-        status_placeholder.success("Status: RECEIVING DATA")
-        
-        # Run a short loop to simulate "live" feel (updates 20 times)
-        # In a real app, this would run indefinitely or via callback
-        for i in range(20):
-            # Check Disconnect Logic
-            current_sim_time = 15 + (i * 0.1) # Simulating time passing (3 PM -> 5 PM)
+            # CALLBACKS for Logging
+            def log_tech_change():
+                log_action(role, "Update Consent", f"Technical Data: {st.session_state['db_consent']['share_technical']}")
             
-            # If Auto-Disconnect is ON and we pass 4:00 PM (16.0), cut the feed
-            if auto_disconnect and current_sim_time > 16.0:
-                monitoring_active = False
-                status_placeholder.error("⛔ BLOCKED: Right to Disconnect Enforced")
-                break
+            st.session_state['db_consent']['share_technical'] = st.toggle(
+                "Share Technical Data (Speed/Tactics)", 
+                value=st.session_state['db_consent']['share_technical'],
+                on_change=log_tech_change
+            )
+
+            # YOUTH RESTRICTION: Commercial Data
+            if is_youth:
+                st.toggle("Share Commercial Data (Sponsorships/Ads)", value=False, disabled=True, 
+                          help="LOCKED: CAEF prohibits commercialization of youth data.")
+                st.caption("🔒 Commercial sharing disabled by Youth Protection Protocol.")
+            else:
+                def log_comm_change():
+                    log_action(role, "Update Consent", f"Commercial Data: {st.session_state['db_consent']['share_commercial']}")
                 
-            # Generate fake heart rate (normal vs stress)
-            new_val = np.random.normal(140, 5) 
-            st.session_state.bio_data.append(new_val)
-            st.session_state.bio_data.pop(0)
-            
-            # Update Chart
-            chart_placeholder.line_chart(st.session_state.bio_data, height=250)
-            heart_rate_placeholder.metric("❤️ Heart Rate", f"{int(new_val)} BPM")
-            
-            time.sleep(0.1) # Fast update speed
-            
-    else:
-        # FLATLINE VISUALIZATION
-        status_placeholder.error("⛔ DATA FEED SEVERED")
-        heart_rate_placeholder.metric("❤️ Heart Rate", "-- BPM")
-        # Show flat line
-        flat_data = [0] * 50
-        chart_placeholder.line_chart(flat_data, height=250)
-        # === TAB 3: EXPLAINABLE AI (Logic Flex) ===
-# === TAB 3: EXPLAINABLE AI (Text-Only Version) ===
-with tab3:
-    st.header("🧠 Explainable AI Audit")
-    st.markdown("This tool opens the 'Black Box' to show exactly why a player was rejected.")
+                # RENAMED "Betting" to "Sponsorships/Ads"
+                st.session_state['db_consent']['share_commercial'] = st.toggle(
+                    "Share Commercial Data (Sponsorships/Ads)", 
+                    value=st.session_state['db_consent']['share_commercial'],
+                    on_change=log_comm_change
+                )
 
-    # 1. Input Controls
-    col1, col2 = st.columns(2)
-    with col1:
-        sprint_speed = st.slider("Athlete Sprint Speed (km/h)", 20.0, 38.0, 28.0)
-    with col2:
-        recent_injury = st.selectbox("Recent Injury History?", ["None", "Minor", "Major"])
+        with col2:
+            st.markdown("### 2. Context Awareness")
+            
+            if is_youth:
+                st.slider("Quiet Hours Start (PM)", 17, 23, 20, disabled=True, 
+                          help="LOCKED: Youth athletes require fixed sleep windows.")
+                st.caption("🔒 Mandatory 8:00 PM cutoff for Youth.")
+            else:
+                def log_hours_change():
+                    log_action(role, "Update Context", f"Quiet Hours changed to {st.session_state['db_consent']['quiet_hours_start']} PM")
+                
+                st.session_state['db_consent']['quiet_hours_start'] = st.slider(
+                    "Quiet Hours Start (PM)", 17, 23, 20, 
+                    on_change=log_hours_change
+                )
 
-    st.divider()
+    with tab2:
+        df = generate_mock_data(is_youth)
+        st.dataframe(df)
+
+# ------------------------------------------
+# MODULE B: COACH DASHBOARD
+# ------------------------------------------
+elif role == "Head Coach":
+    st.subheader("⚽ Decision Support Dashboard")
     
-    # 2. Logic Visualization (Using Simple Text Steps)
-    st.subheader("Decision Logic Trace")
-    
-    # STEP 1: SPEED CHECK
-    if sprint_speed > 30:
-        st.success("✅ Step 1: Speed Threshold Passed (> 30 km/h)")
-        speed_pass = True
-    else:
-        st.error(f"❌ Step 1: Speed Threshold Failed ({sprint_speed} km/h is too slow)")
-        speed_pass = False
+    # 1. CAEF CONTEXT CHECK
+    is_active_hours, context_msg = check_context_rules(simulated_hour, "Coach")
+    target_is_youth = st.session_state['db_consent']['is_youth'] 
+
+    # 1a. YOUTH PROTECTION OVERRIDE
+    if target_is_youth and (simulated_hour >= 20 or simulated_hour < 7):
+        st.error(f"🛡️ ACCESS DENIED: {context_msg}")
+        log_action("Head Coach", "View Data", f"DENIED: {context_msg}")
         
-    # STEP 2: INJURY CHECK (Only runs if speed passed)
-    if speed_pass:
-        st.write("⬇️ *Proceeding to next step...*")
-        if recent_injury == "Major":
-            st.error("❌ Step 2: Medical Clearance Failed (High Injury Risk)")
-            final_outcome = "REJECTED"
+    # 1b. GENERAL CONTEXT CHECK
+    elif not is_active_hours:
+        st.error(f"⛔ ACCESS DENIED: {context_msg}")
+        log_action("Head Coach", "View Data", f"DENIED: {context_msg}")
+    
+    elif simulated_location == "Home":
+        st.error("⛔ ACCESS DENIED: Athlete is at Home (Geo-Fenced Privacy)")
+        log_action("Head Coach", "View Data", "DENIED: Geo-Location Rule")
+        
+    else:
+        # 2. CONSENT CHECK
+        if st.session_state['db_consent']['share_technical']:
+            st.success("✅ Access Granted: Viewing Technical Data")
+            df = generate_mock_data(target_is_youth)
+            
+            col1, col2 = st.columns([3, 1])
+            with col1:
+                fig = px.line(df, x='Time', y='Speed (km/h)', title="Athlete Performance Telemetry")
+                st.plotly_chart(fig)
+            with col2:
+                # RENAMED "AI" to "Decision Support"
+                st.markdown("### 🧠 Decision Support Insight")
+                st.caption("(Rule-Based Simulation)") 
+                
+                if df['Speed (km/h)'].max() > 20:
+                    st.warning("⚠️ High Load Detected")
+                    with st.expander("Explain Logic (Glass Box)"):
+                        st.write("**Rule Triggered:**")
+                        st.write("- Speed > 20km/h sustained")
+                        st.write("- Context: Late Training Session")
+                else:
+                    st.success("🟢 Load Optimal")
+            
+            log_action("Head Coach", "View Data", "GRANTED")
         else:
-            st.success("✅ Step 2: Medical Clearance Passed")
-            final_outcome = "SELECTED"
-    else:
-        st.caption("🚫 Step 2: Skipped (Pre-requisite not met)")
-        final_outcome = "REJECTED"
+            st.warning("🔒 DATA HIDDEN: Athlete has revoked Technical Data consent.")
+            log_action("Head Coach", "View Data", "DENIED: Consent Revoked")
 
-    st.divider()
+# ------------------------------------------
+# MODULE C: COMMERCIAL PARTNER PORTAL
+# ------------------------------------------
+elif "Partner" in role:
+    st.subheader("💰 Commercial Partner Portal")
+    
+    target_is_youth = st.session_state['db_consent']['is_youth']
 
-    # 3. Final Decision Display
-    if final_outcome == "SELECTED":
-        st.balloons()
-        st.success("🎉 FINAL DECISION: Athlete Selected")
+    if target_is_youth:
+        st.error("🛑 ACCESS BLOCKED: CAEF prohibits commercial access to Youth Athlete data.")
+        st.image("https://placehold.co/600x400?text=YOUTH+PROTECTION+ACTIVE", caption="Data Redacted")
+        log_action("Commercial Partner", "View Biometrics", "DENIED: Youth Protection Protocol")
+    
+    elif st.session_state['db_consent']['share_commercial']:
+        st.success("✅ Commercial License Active")
+        st.metric("Live Heart Rate", "142 bpm")
+        log_action("Commercial Partner", "View Biometrics", "GRANTED")
     else:
-        st.error(f"🚫 FINAL DECISION: Athlete Rejected")
-        
-        # 4. The CAEF Intervention Button
-        st.markdown("### 🛡️ CAEF Intervention")
-        st.info("The algorithm rejected this athlete. As per CAEF protocol, you can request a human review.")
-        if st.button("🚩 Flag for Human Scout Review"):
-            st.warning("Intervention Logged: Case sent to Chief Scout for holistic review.")
+        st.error("🚫 ACCESS DENIED: Data Sovereignty Protocol Active")
+        log_action("Commercial Partner", "View Biometrics", "DENIED: Consent Revoked by Athlete")
+
+# ------------------------------------------
+# MODULE D: AUDIT LOG
+# ------------------------------------------
+elif role == "Compliance Officer":
+    st.subheader("📜 Immutable Audit Log (Symmetry)")
+    st.markdown("Tracks **all** stakeholder actions: Athletes, Coaches, and Partners.")
+    
+    if len(st.session_state['audit_log']) > 0:
+        audit_df = pd.DataFrame(st.session_state['audit_log'])
+        st.dataframe(audit_df.sort_index(ascending=False), use_container_width=True)
+    else:
+        st.info("No activity recorded yet.")
